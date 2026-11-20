@@ -120,7 +120,7 @@
                     }
                 </div>
 
-                <form asp-action="UpdateOrderStatus" method="post">
+                <form asp-action="UpdateOrderStatus" method="post" onsubmit="const btn = this.querySelector('button[type=submit]'); if(btn){ if(btn.disabled) return false; btn.disabled = true; btn.innerHTML = '<span class=\'spinner-border spinner-border-sm me-1\'></span> Updating...'; } return true;">
                     @Html.AntiForgeryToken()
                     <input type="hidden" name="orderId" value="@Model.Id" />
                     <input type="hidden" name="newStatus" value="@Model.Status" />
@@ -149,7 +149,7 @@
             }
             else
             {
-                <form asp-action="UpdateOrderStatus" method="post">
+                <form asp-action="UpdateOrderStatus" method="post" onsubmit="const btn = this.querySelector('button[type=submit]'); if(btn){ if(btn.disabled) return false; btn.disabled = true; btn.innerHTML = '<span class=\'spinner-border spinner-border-sm me-1\'></span> Updating...'; } return true;">
                     @Html.AntiForgeryToken()
                     <input type="hidden" name="orderId" value="@Model.Id" />
 

@@ -262,6 +262,29 @@ namespace InventoryManagementSystem.Services
                 {
                     await _categoryRepository.DeleteAsync(c.Id);
                 }
+
+                // 3. Clean up accidental duplicate shop products (SupplierId null/empty) with identical SKU/Code
+                var shopProducts = allProducts.Where(p => string.IsNullOrWhiteSpace(p.SupplierId)).ToList();
+                var duplicateGroups = shopProducts
+                    .Where(p => !string.IsNullOrWhiteSpace(p.Code))
+                    .GroupBy(p => $"{p.TenantId}_{p.Code.Trim().ToLowerInvariant()}")
+                    .Where(g => g.Count() > 1);
+
+                foreach (var group in duplicateGroups)
+                {
+                    var list = group.OrderBy(p => p.CreatedDate).ToList();
+                    var primary = list.First();
+                    var duplicates = list.Skip(1).ToList();
+
+                    foreach (var dup in duplicates)
+                    {
+                        var hasDevices = await _deviceRepository.GetAvailableDevicesForProductAsync(dup.Id);
+                        if (hasDevices == null || !hasDevices.Any())
+                        {
+                            await _productRepository.DeleteAsync(dup.Id);
+                        }
+                    }
+                }
             }
             catch (Exception ex)
             {

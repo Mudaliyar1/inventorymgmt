@@ -39,6 +39,7 @@ namespace InventoryManagementSystem.Services
             return await _orderRepository.GetByIdAsync(id);
         }
 
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _orderLocks = new();
         private static bool _hasCompletedInitialSync = false;
 
         public async Task<SupplierOrder?> GetOrderByNumberAsync(string orderNumber)
@@ -67,7 +68,9 @@ namespace InventoryManagementSystem.Services
             {
                 var deliveredOrders = await _orderRepository.GetPagedOrdersAsync(null, null, SupplierOrderStatus.Delivered, 1, 1000);
                 var completedOrders = await _orderRepository.GetPagedOrdersAsync(null, null, SupplierOrderStatus.Completed, 1, 1000);
-                var allDelivered = deliveredOrders.Concat(completedOrders).GroupBy(o => o.Id).Select(g => g.First()).ToList();
+                var allDelivered = deliveredOrders.Concat(completedOrders)
+                    .Where(o => !o.AdminStockIngested)
+                    .GroupBy(o => o.Id).Select(g => g.First()).ToList();
 
                 if (!allDelivered.Any()) return;
 
@@ -413,8 +416,12 @@ namespace InventoryManagementSystem.Services
             if (string.IsNullOrWhiteSpace(orderId)) return (false, "Order ID is required.");
             if (!SupplierOrderStatus.AllStatuses.Contains(newStatus)) return (false, $"Invalid order status '{newStatus}'.");
 
-            var order = await _orderRepository.GetByIdAsync(orderId);
-            if (order == null) return (false, "Purchase order record not found.");
+            var orderLock = _orderLocks.GetOrAdd(orderId, _ => new SemaphoreSlim(1, 1));
+            await orderLock.WaitAsync();
+            try
+            {
+                var order = await _orderRepository.GetByIdAsync(orderId);
+                if (order == null) return (false, "Purchase order record not found.");
 
             var oldStatus = order.Status;
 
@@ -517,6 +524,7 @@ namespace InventoryManagementSystem.Services
                     // 2. Find matching Shop Product (where SupplierId is null/empty) in Admin Store Catalog
                     var shopProduct = shopProducts.FirstOrDefault(p =>
                         (!string.IsNullOrEmpty(supplierProduct?.Code) && p.Code.Equals(supplierProduct.Code, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrEmpty(supplierProduct?.Barcode) && !string.IsNullOrEmpty(p.Barcode) && p.Barcode.Equals(supplierProduct.Barcode, StringComparison.OrdinalIgnoreCase)) ||
                         (p.Brand.Equals(item.Brand, StringComparison.OrdinalIgnoreCase) &&
                          p.ModelName.Equals(item.Model, StringComparison.OrdinalIgnoreCase) &&
                          (string.IsNullOrEmpty(item.Variant) || p.Variant.Equals(item.Variant, StringComparison.OrdinalIgnoreCase)) &&
@@ -741,6 +749,11 @@ namespace InventoryManagementSystem.Services
                 $"Updated PO #{order.OrderNumber} status from '{oldStatus}' to '{newStatus}'. Notes: {supplierNotes ?? "-"}");
 
             return (true, $"Order #{order.OrderNumber} status updated to '{newStatus}'" + (isTransitioningToDelivered ? " and inventory stock has been increased." : "."));
+            }
+            finally
+            {
+                orderLock.Release();
+            }
         }
 
         public async Task<(bool Success, string Message)> DeleteOrderAsync(string orderId, string executedBy, string? supplierIdFilter = null)
